@@ -489,25 +489,50 @@ if [ ! -f "$camera_tools/camsensor.py" ]; then
 	exit 1
 fi
 mkdir -p root/fw
+# Each role has two supplier variants with identical mode, power and register tables
+# (camsensor_profile.py). Use the module and tuning pair pulled from this phone; the
+# cheap `_i` variant comes first only to keep the original output for existing trees.
 for camera_sensor in front wide; do
 	case "$camera_sensor" in
 		front)
-			camera_module=../fw-camera/com.qti.sensormodule.annibale_sunny_ov20b40_front_i.bin
 			camera_mode=4
 			camera_output=camera-ov20b-front-mode4.tab
-			camera_tuned=../fw-camera/com.qti.tuned.annibale_sunny_ov20b40_front_i.bin
 			camera_isp=camera-ov20b40.isp
+			camera_module_names=(
+				com.qti.sensormodule.annibale_sunny_ov20b40_front_i.bin
+				com.qti.sensormodule.annibale_aac_ov20b40_front_ii.bin
+			)
+			camera_tuned_names=(
+				com.qti.tuned.annibale_sunny_ov20b40_front_i.bin
+				com.qti.tuned.annibale_aac_ov20b40_front_ii.bin
+			)
 			;;
 		wide)
-			camera_module=../fw-camera/com.qti.sensormodule.annibale_aac_ovx8000_wide_i.bin
 			camera_mode=24
 			camera_output=camera-ovx8000-wide-mode24.tab
-			camera_tuned=../fw-camera/com.qti.tuned.annibale_aac_ovx8000_wide_i.bin
 			camera_isp=camera-ovx8000.isp
+			camera_module_names=(
+				com.qti.sensormodule.annibale_aac_ovx8000_wide_i.bin
+				com.qti.sensormodule.annibale_ofilm_ovx8000_wide_ii.bin
+			)
+			camera_tuned_names=(
+				com.qti.tuned.annibale_aac_ovx8000_wide_i.bin
+				com.qti.tuned.annibale_ofilm_ovx8000_wide_ii.bin
+			)
 			;;
 	esac
-	if [ ! -f "$camera_module" ]; then
-		echo "build.sh: missing original camera sensor module: $camera_module" >&2
+	camera_module=
+	camera_tuned=
+	for camera_index in "${!camera_module_names[@]}"; do
+		camera_candidate=../fw-camera/${camera_module_names[$camera_index]}
+		if [ -f "$camera_candidate" ]; then
+			camera_module=$camera_candidate
+			camera_tuned=../fw-camera/${camera_tuned_names[$camera_index]}
+			break
+		fi
+	done
+	if [ -z "$camera_module" ]; then
+		echo "build.sh: missing original camera sensor module for $camera_sensor (need one of: ${camera_module_names[*]})" >&2
 		exit 1
 	fi
 	python3 "$camera_tools/camsensor.py" --profile "$camera_module" "$camera_mode" "root/fw/$camera_output" >/dev/null
@@ -516,7 +541,7 @@ for camera_sensor in front wide; do
 		python3 "$camera_tools/camtuning.py" "$camera_tuned" "root/fw/$camera_isp" "$camera_module" "$camera_mode" >/dev/null
 	fi
 done
-unset camera_module camera_tools camera_sensor camera_mode camera_output camera_tuned camera_isp
+unset camera_module camera_tools camera_sensor camera_mode camera_output camera_tuned camera_isp camera_module_names camera_tuned_names camera_index camera_candidate
 python3 ./mkcameraresources.py "$IOS/rootfs/System/Library/PrivateFrameworks/CMCapture.framework/V57" \
 	root/lib/CMCaptureResources/V57
 
