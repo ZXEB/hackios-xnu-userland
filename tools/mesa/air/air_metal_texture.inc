@@ -239,16 +239,45 @@ buffer_texture_bytes(struct rwa_buffer_texture *backing, char *why, size_t why_s
 static uint64_t
 rows_hash(const char *bytes, size_t size)
 {
-   uint64_t h = 0xcbf29ce484222325ull, word;
+   /* Four independent FNV-1a lanes over 32 bytes per turn: the single serial multiply chain
+    * (3-cycle latency each) made rwa_buffer_textures_refresh spend ~21 ms per backboardd commit
+    * hashing ~245 unchanged glyph/surface wrappers. The lanes are folded with multiply-xor and
+    * a SplitMix64 finalizer, so every byte still affects the result. */
+   const uint64_t prime = 0x100000001b3ull;
+   uint64_t a = 0xcbf29ce484222325ull;
+   uint64_t b = 0x9e3779b97f4a7c15ull;
+   uint64_t c = 0x517cc1b727220a95ull;
+   uint64_t d = 0x94d049bb133111ebull;
    size_t i = 0;
 
+   for (; i + 32 <= size; i += 32) {
+      uint64_t w0, w1, w2, w3;
+
+      memcpy(&w0, bytes + i, 8);
+      memcpy(&w1, bytes + i + 8, 8);
+      memcpy(&w2, bytes + i + 16, 8);
+      memcpy(&w3, bytes + i + 24, 8);
+      a = (a ^ w0) * prime;
+      b = (b ^ w1) * prime;
+      c = (c ^ w2) * prime;
+      d = (d ^ w3) * prime;
+   }
    for (; i + 8 <= size; i += 8) {
+      uint64_t word;
+
       memcpy(&word, bytes + i, 8);
-      h = (h ^ word) * 0x100000001b3ull;
+      a = (a ^ word) * prime;
    }
    for (; i < size; i++)
-      h = (h ^ (unsigned char)bytes[i]) * 0x100000001b3ull;
-   return h;
+      a = (a ^ (unsigned char)bytes[i]) * prime;
+   a = (a ^ b) * prime;
+   a = (a ^ c) * prime;
+   a = (a ^ d) * prime;
+   a ^= a >> 30;
+   a *= 0xbf58476d1ce4e5b9ull;
+   a ^= a >> 27;
+   a *= 0x94d049bb133111ebull;
+   return a ^ (a >> 31);
 }
 
 /* How many refreshes found a texture's bytes unchanged, for the "rwa buffer textures" line. */
