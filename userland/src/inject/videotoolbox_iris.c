@@ -1121,6 +1121,7 @@ register_iris_videotoolbox_decoders(void)
 
 #ifndef IRIS_VT_HOST_TEST
 #include "vcphevc_register.inc"
+#include "avfcapture_caps.inc"
 
 #ifdef ANNIBALE_AVC
 extern OSStatus annibale_register_avc(bool mirroring);
@@ -1132,7 +1133,9 @@ iris_plugin_init(void)
 {
 #ifdef ANNIBALE_AVC
 	bool mirroring = !strcmp(getprogname(), "airplayd");
-	iris_plugin_log("iris_vt: AVC registration status %d\n", (int)annibale_register_avc(mirroring));
+	if (access("/System/Library/VideoEncoders/H264H7.videoencoder", R_OK) != 0) {
+		iris_plugin_log("iris_vt: AVC registration status %d\n", (int)annibale_register_avc(mirroring));
+	}
 	if (mirroring) return;
 #endif
 	register_iris_videotoolbox_decoders();
@@ -1141,5 +1144,6 @@ iris_plugin_init(void)
 	if (missing == NULL) {
 		iris_plugin_log("iris_vt: registered VCPHEVC software encoder for 'hvc1' (%d)\n", st);
 	}
+	annibale_align_avfcapture_caps();
 }
 #endif

@@ -116,7 +116,7 @@ esac
 
 SILEO_BIN="chmod cp mkdir mv rm"
 INJECT=${INJECT-"/annibale/lib/libannibale-sb26.dylib SpringBoard PosterBoard MercuryPosterExtension WidgetRenderer_Default SharingUIService Preferences lsd wifid
-/annibale/lib/libannibale-vt.dylib videocodecd mediaserverd com.apple.WebKit.GPU video_decode_test video_player_test mediaplaybackd replayd"}
+/annibale/lib/libannibale-vt.dylib videocodecd mediaserverd cameracaptured Camera com.apple.WebKit.GPU video_decode_test video_player_test mediaplaybackd replayd"}
 
 [ -n "$STOREFRONT" ] && INJECT="$INJECT
 /annibale/lib/libannibale-store.dylib appstored AppStore
@@ -218,7 +218,7 @@ done
 
 if [ -d $IOS/rootfs/usr/lib ]; then
 	for t in hello_dyn bbfw_extract svc_test svcprobe surf_test drawable_test anntouch annsh gnsslog irtool nfctool fptool annsig framewatch lsprobe mg_test \
-		cpu_test cow_test cg_test metal_dev metal_stubdev metal_drv_test ubo_test metal_caps metal_props orientd \
+		cpu_test cow_test cg_test metal_dev metal_stubdev metal_drv_test ubo_test metal_caps metal_props orientd annibale-settingsd \
 		shm_test apfs_mmap_test dpw_test fhw_test vol_ls snap_test font_test metal_test net_test store_test \
 		battery_test keychain_test attn_test wifipw_test a80211_test sound_test torch_test camera_test camera_avtest \
 		record_test video_decode_test video_encode_test video_player_test video_combined_test; do
@@ -340,6 +340,67 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		echo "  AnnibaleRemote.ipa: $(du -sk obj/AnnibaleRemote.ipa | cut -f1) KB for trollstorehelper"
 	fi
 
+	if [ -f obj/annibale_control ]; then
+		rm -rf obj/AnnibaleControl.app obj/ipa obj/AnnibaleControl.ipa
+		mkdir -p obj/AnnibaleControl.app obj/ipa/Payload
+		cp obj/annibale_control obj/AnnibaleControl.app/AnnibaleControl
+		cp src/apps/control_app.plist obj/AnnibaleControl.app/Info.plist
+		printf 'APPL????' > obj/AnnibaleControl.app/PkgInfo
+		python3 - obj/AnnibaleControl.app <<-'PY'
+		import math, struct, sys, zlib
+		out = sys.argv[1]
+		def chunk(kind, body):
+		    return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body) & 0xffffffff)
+		for size, scale in ((120, 2), (180, 3)):
+		    rows, s = bytearray(), float(size)
+		    row_ys, knob_xs = (0.31*s, 0.50*s, 0.69*s), (0.36*s, 0.66*s, 0.44*s)
+		    track_x0, track_x1, track_half, knob_r = 0.21*s, 0.79*s, max(1.5, 0.032*s), max(4.0, 0.088*s)
+		    for y in range(size):
+		        rows.append(0)
+		        fy = y + 0.5
+		        t = fy / s
+		        br, bg, bb = 16.0 + 12.0 * (1.0 - t), 26.0 + 22.0 * (1.0 - t), 46.0 + 38.0 * (1.0 - t)
+		        for x in range(size):
+		            fx, r, g, b = x + 0.5, br, bg, bb
+		            gd = math.hypot((fx - 0.5*s) / (0.65*s), (fy - 0.18*s) / (0.55*s))
+		            if gd < 1.0:
+		                glow = (1.0 - gd) * (1.0 - gd) * 0.28
+		                r += (56.0 - r) * glow
+		                g += (189.0 - g) * glow
+		                b += (248.0 - b) * glow
+		            for ty, kx in zip(row_ys, knob_xs):
+		                cx = max(track_x0, min(track_x1, fx))
+		                td = math.hypot(fx - cx, fy - ty)
+		                if td <= track_half + 0.8:
+		                    a = max(0.0, min(1.0, track_half + 0.5 - td))
+		                    tr, tg, tb = (56.0, 214.0, 245.0) if fx <= kx else (88.0, 108.0, 138.0)
+		                    r, g, b = r + (tr - r)*a, g + (tg - g)*a, b + (tb - b)*a
+		                kd = math.hypot(fx - kx, fy - ty)
+		                if kd <= knob_r + 1.0:
+		                    a = max(0.0, min(1.0, knob_r + 0.5 - kd))
+		                    shade = 0.94 + 0.06 * max(0.0, 1.0 - kd / knob_r)
+		                    r, g, b = r + (250.0*shade - r)*a, g + (253.0*shade - g)*a, b + (255.0 - b)*a
+		            rows.append(max(0, min(255, int(round(r)))))
+		            rows.append(max(0, min(255, int(round(g)))))
+		            rows.append(max(0, min(255, int(round(b)))))
+		    png = (b'\x89PNG\r\n\x1a\n' +
+		           chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0)) +
+		           chunk(b'sRGB', b'\x00') +
+		           chunk(b'IDAT', zlib.compress(bytes(rows), 9)) +
+		           chunk(b'IEND', b''))
+		    open('%s/AppIcon60x60@%dx.png' % (out, scale), 'wb').write(png)
+		PY
+		if [ "$(uname)" = Darwin ]; then
+			/usr/bin/codesign --force --sign - --entitlements obj/.deps/annibale_control.entitlements obj/AnnibaleControl.app
+		fi
+		cp -a obj/AnnibaleControl.app obj/ipa/Payload/
+		(cd obj/ipa && python3 -m zipfile -c ../AnnibaleControl.ipa Payload)
+		rm -rf obj/ipa
+		mkdir -p root/share
+		install -m 0644 obj/AnnibaleControl.ipa root/share/AnnibaleControl.ipa
+		echo "  AnnibaleControl.ipa: $(du -sk obj/AnnibaleControl.ipa | cut -f1) KB -> /annibale/share/AnnibaleControl.ipa"
+	fi
+
 	mkdir -p root/dev root/private/var root/lib
 	apple_spu_plist=$IOS/rootfs/System/Library/Extensions/AppleSPU.kext/PlugIns/AppleSPULib.plugin/Info.plist
 	if [ -f obj/AppleSPULib ] && [ -f "$apple_spu_plist" ]; then
@@ -387,6 +448,11 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		mkdir -p root/lib/AnnibaleMetal.bundle
 		cp obj/AnnibaleMetal root/lib/AnnibaleMetal.bundle/
 		cp src/gfx/metal_plugin.plist root/lib/AnnibaleMetal.bundle/Info.plist
+	fi
+
+	if [ -f obj/H264H7.videoencoder ]; then
+		mkdir -p root/lib/VideoEncoders
+		cp obj/H264H7.videoencoder root/lib/VideoEncoders/H264H7.videoencoder
 	fi
 
 	if [ -n "$GL" ]; then
@@ -467,10 +533,15 @@ PY
 	rm -f root/etc/quiet
 	[ -n "$QUIET" ] && : > root/etc/quiet
 
-	cp com.annibale.demo.plist com.annibale.wifi.plist com.annibale.trollstore.plist com.annibale.orientd.plist root/LaunchDaemons/
+	cp com.annibale.demo.plist com.annibale.wifi.plist com.annibale.trollstore.plist com.annibale.orientd.plist com.annibale.settingsd.plist root/LaunchDaemons/
 	VOLUME=""
 	[ -n "$FLASHBOOT" ] && [ -f $IOS/rootfs.slt ] && VOLUME="--root-volume $IOS/rootfs.slt"
+	[ "${THERMALMONITORD:-0}" = "1" ] && IOS_JOBS="${IOS_JOBS:+$IOS_JOBS }com.apple.thermalmonitord"
 	[ -n "$IOS_JOBS" ] && OSLOG=${OSLOG-com.apple.backboardd} ./mkjobs.py ${REST:+--rest} $VOLUME $IOS/rootfs root/LaunchDaemons $IOS_JOBS
+	for _jp in "$IOS/rootfs/System/Library/LaunchDaemons"/com.apple.jetsamproperties.*.plist; do
+		if [ -f "$_jp" ]; then install -m 0644 "$_jp" root/LaunchDaemons/; fi
+	done
+	unset _jp
 fi
 
 # the GPU firmware Qualcomm redistributes is in the repository (firmware-gen8/README.md); ../fw-gpu holds
@@ -714,6 +785,14 @@ if [ -f $IOS/system.manifest ] && [ -f $CACHE/$DSC ] &&
 		echo "  PhotoImport.app in /Applications (com.annibale.photoimport)"
 	fi
 
+	# AnnibaleControl.ipa is staged in /annibale/share/AnnibaleControl.ipa and auto-installed
+	# onto the writable Data volume by annibale-settingsd via trollstorehelper (so updates work
+	# across firmware flashes without a duplicate /Applications copy triggering error 179).
+	if [ -d obj/AnnibaleControl.app ] && [ "${CONTROL_APP_IN_APPLICATIONS-0}" != 0 ]; then
+		cp -a obj/AnnibaleControl.app sysroot/Applications/
+		echo "  AnnibaleControl.app in /Applications (com.annibale.control)"
+	fi
+
 	for app in ../apps/*.app; do
 		[ -d "$app" ] || continue
 		cp -aL "$app" sysroot/Applications/
@@ -726,6 +805,8 @@ if [ -f $IOS/system.manifest ] && [ -f $CACHE/$DSC ] &&
 	mkdir -p sysroot/System/Library/Extensions
 	ln -sf /annibale/lib/AnnibaleMetal.bundle sysroot/System/Library/Extensions/AnnibaleMetal.bundle
 	[ -f root/lib/libBKDM1.dylib ] && ln -sf /annibale/lib/libBKDM1.dylib sysroot/usr/lib/libBKDM1.dylib
+	mkdir -p sysroot/System/Library/VideoEncoders
+	[ -f root/lib/VideoEncoders/H264H7.videoencoder ] && ln -sf /annibale/lib/VideoEncoders/H264H7.videoencoder sysroot/System/Library/VideoEncoders/H264H7.videoencoder
 
 	mkdir -p sysroot/System/Cryptexes
 	rm -rf sysroot/System/Cryptexes/OS sysroot/System/Cryptexes/App

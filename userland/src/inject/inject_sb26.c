@@ -830,46 +830,6 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 #include "inject_sb26_loc.inc"
 
 static void
-sb26_trigger_poweroff(id self, SEL _cmd, id arg1, id arg2)
-{
-    (void)self;
-    (void)_cmd;
-    (void)arg1;
-    (void)arg2;
-    int one = 1;
-    fprintf(stderr, "sb26: poweroff requested via %s, syncing and halting\n",
-        _cmd ? sel_getName(_cmd) : "unknown");
-    sync();
-    sysctlbyname("kern.annibale.halt", NULL, NULL, &one, sizeof(one));
-}
-
-static void
-install_powerdown_hooks(void)
-{
-    static const struct {
-        const char *cls;
-        const char *sel;
-    } targets[] = {
-        { "SBPowerDownViewController", "powerDownViewRequestPowerDown:" },
-        { "SBMainWorkspace", "powerDownViewControllerRequestsPowerDown:" },
-        { "SBRestartManager", "shutdownForReason:" },
-        { "SBRestartManager", "shutdownWithContext:" },
-        { "FBSystemService", "shutdownWithOptions:" },
-        { "FBSystemService", "shutdownWithOptions:origin:" },
-    };
-    unsigned patched = 0;
-    for (unsigned i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
-        Class cls = objc_getClass(targets[i].cls);
-        if (!cls) continue;
-        Method m = class_getInstanceMethod(cls, sel_registerName(targets[i].sel));
-        if (!m) continue;
-        method_setImplementation(m, (IMP)sb26_trigger_poweroff);
-        patched++;
-    }
-    fprintf(stderr, "sb26: powerdown hooks installed (%u methods)\n", patched);
-}
-
-static void
 discovery_image_callback(const struct mach_header *header, intptr_t slide)
 {
     (void)header;
@@ -907,6 +867,50 @@ sb26_log_self_uuid(const char *prog)
     sysctlbyname("kern.annibale.say", NULL, NULL, line, strlen(line) + 1);
 }
 
+/*
+ * FrontBoard reads BKNoWatchdogs (0x1aa7b7d64) and FBLaunchWatchdogScale (0x1aa78e920)
+ * from SpringBoard's own com.apple.springboard domain. During Mode 3 Reset All Settings,
+ * DDRTaskRemoveAllPreferences removes com.apple.springboard.plist and SpringBoard's exit
+ * synchronize recreates it without these keys, so init preserves the existing file on the
+ * next boot. Restore only missing watchdog keys before FrontBoard initializes, leaving
+ * existing values and all user preferences untouched.
+ */
+static void
+sb26_ensure_watchdog_preferences(void)
+{
+    CFStringRef domain = CFSTR("com.apple.springboard");
+    int dirty = 0;
+
+    CFTypeRef no_wd = CFPreferencesCopyValue(CFSTR("BKNoWatchdogs"), domain,
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (no_wd) {
+        CFRelease(no_wd);
+    } else {
+        CFPreferencesSetValue(CFSTR("BKNoWatchdogs"), kCFBooleanTrue, domain,
+            kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        dirty = 1;
+    }
+
+    CFTypeRef scale = CFPreferencesCopyValue(CFSTR("FBLaunchWatchdogScale"), domain,
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (scale) {
+        CFRelease(scale);
+    } else {
+        double factor = 20.0;
+        CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &factor);
+        if (num) {
+            CFPreferencesSetValue(CFSTR("FBLaunchWatchdogScale"), num, domain,
+                kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            CFRelease(num);
+            dirty = 1;
+        }
+    }
+
+    if (dirty) {
+        CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    }
+}
+
 __attribute__((constructor)) static void
 install_sb26(void)
 {
@@ -917,6 +921,7 @@ install_sb26(void)
     sb26_log_self_uuid(prog);
     if (!strcmp(prog, "SpringBoard")) {
         sb26_ensure_chinese_preferences();
+        sb26_ensure_watchdog_preferences();
         sb26_sync_initial_brightness(0);
     }
     if (!strcmp(prog, "SpringBoard") || !strcmp(prog, "Preferences")) {
@@ -976,6 +981,5 @@ install_sb26(void)
             dispatch_async(dispatch_get_main_queue(), ^{ sb26_refresh_fod_target(); });
         });
     }
-    install_powerdown_hooks();
     sb26_install_localization_hooks();
 }

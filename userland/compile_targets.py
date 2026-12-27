@@ -22,6 +22,9 @@ USERLAND_DIR = Path(__file__).resolve().parent
 DEFAULT_DRV = Path("../../hackios-xnu-kernel/tools/userland-driver")
 if not (USERLAND_DIR / DEFAULT_DRV).is_dir():
     DEFAULT_DRV = Path("../tools/userland-driver")
+IRIS_SYS_DIR = Path("../../hackios-xnu-kernel/xnu/files/bsd/sys")
+if not (USERLAND_DIR / IRIS_SYS_DIR).is_dir():
+    IRIS_SYS_DIR = Path("../xnu/files/bsd/sys")
 
 if sys.platform == "darwin":
     CLANG_CMD = ["/usr/bin/xcrun", "-sdk", "iphoneos", "clang"]
@@ -83,7 +86,12 @@ TARGETS = [
 
     # 2. General dynamic executables & diagnostics
     {"name": "hello_dyn", "type": "exe", "sources": ["src/tests/hello_dyn.c"], "flags": ["-O1"]},
-    {"name": "bbfw_extract", "type": "exe", "sources": ["src/boot/bbfw_extract.c"], "flags": ["-Os", "-Wall", "-Wextra", "-Werror", "-lz"]},
+    {
+        "name": "bbfw_extract",
+        "type": "exe",
+        "sources": ["src/boot/bbfw_extract.c"],
+        "flags": ["-Os", "-Wall", "-Wextra", "-Werror", "-DBBFW_HAS_IOKIT", "-lz", "-framework", "CoreFoundation", "-framework", "IOKit"],
+    },
     {"name": "svc_test", "type": "exe", "sources": ["src/tests/svc_test.c"], "flags": ["-O1", "-framework", "CoreFoundation"]},
     {"name": "surf_test", "type": "exe", "sources": ["src/tests/surf_test.c"], "flags": ["-O1", "-Wno-four-char-constants", "-framework", "CoreFoundation", "-framework", "IOSurface"]},
     {
@@ -116,6 +124,34 @@ TARGETS = [
     {"name": "framewatch", "type": "exe", "sources": ["src/apps/framewatch.m"], "flags": ["-O1"]},
     {"name": "lsprobe", "type": "exe", "sources": ["src/apps/lsprobe.m"], "flags": ["-O1", "-framework", "Foundation"]},
     {"name": "orientd", "type": "exe", "sources": ["src/apps/orientd.c"], "flags": ["-O1", "-Wall", "-Wextra", "-Werror"]},
+    {
+        "name": "annibale-settingsd",
+        "type": "exe",
+        "sources": [
+            "src/apps/annibale_settings_core.c",
+            "src/apps/annibale_diag_export.c",
+            "src/apps/annibale_builtin_app.c",
+            "src/apps/annibale_safemode.c",
+            "src/apps/annibale_settingsd.c",
+        ],
+        "flags": ["-O1", "-Wall", "-Wextra", "-Werror", "-framework", "CoreFoundation", "-framework", "IOKit"],
+    },
+    {
+        "name": "annibale_control",
+        "type": "exe",
+        "sources": [
+            "src/apps/annibale_settings_core.c",
+            "src/apps/control_app_client.m",
+            "src/apps/control_app_fod_vc.m",
+            "src/apps/control_app_island_vc.m",
+            "src/apps/control_app_diag_vc.m",
+            "src/apps/control_app_system_vc.m",
+            "src/apps/control_app_jb_vc.m",
+            "src/apps/control_app_main.m",
+        ],
+        "flags": ["-O1", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-framework", "UIKit", "-framework", "CoreGraphics", "-framework", "QuartzCore"],
+        "entitlements": "src/apps/control_app.entitlements",
+    },
     {
         "name": "photoimport",
         "type": "exe",
@@ -246,8 +282,8 @@ TARGETS = [
         "name": "libannibale-tweaks.dylib",
         "type": "dylib",
         "install_name": "/annibale/lib/libannibale-tweaks.dylib",
-        "sources": ["src/inject/inject_tweaks.c"],
-        "flags": ["-O1", "-framework", "CoreFoundation", "-lobjc"],
+        "sources": ["src/inject/inject_tweaks.c", "src/apps/annibale_safemode.c"],
+        "flags": ["-O1", "-DANN_SAFEMODE_MINIMAL=1", "-Wall", "-Wextra", "-Werror", "-framework", "CoreFoundation", "-lobjc"],
     },
     {
         "name": "libannibale-app.dylib",
@@ -269,6 +305,18 @@ TARGETS = [
         "install_name": "/annibale/lib/libannibale-vt.dylib",
         "sources": ["src/inject/videotoolbox_iris.c"],
         "flags": ["-Os", "-Wno-four-char-constants", "-framework", "CoreFoundation", "-framework", "CoreMedia", "-framework", "CoreVideo", "-framework", "VideoToolbox", "-framework", "IOSurface"],
+    },
+    {
+        "name": "H264H7.videoencoder",
+        "type": "dylib",
+        "install_name": "/System/Library/VideoEncoders/H264H7.videoencoder",
+        "sources": ["src/inject/h264h7_plugin.c", "src/inject/videotoolbox_avc.mm"],
+        "flags": [
+            "-Os", "-Wall", "-Wextra", "-Werror", "-Wno-four-char-constants", "-DANNIBALE_AVC",
+            "-Wl,-not_for_dyld_shared_cache", f"-iquote{IRIS_SYS_DIR}",
+            "-framework", "CoreFoundation", "-framework", "CoreMedia", "-framework", "CoreVideo",
+            "-framework", "VideoToolbox", "-framework", "Accelerate", "-framework", "Foundation",
+        ],
     },
     {
         "name": "video_decode_test",
